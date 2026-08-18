@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-red: #B91C1C; /* A nice crimson */
+  --color-brand-red-dark: #991B1B;
+  --color-brand-blue: #1D4ED8; /* A nice royal blue */
+  --color-brand-blue-dark: #1E3A8A;
+  --color-brand-gold: #F59E0B;
+}
+
+body {
+  @apply bg-gray-50;
+}

@@ -1,0 +1,157 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // HELPER FUNCTIONS
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isParticipant(chatId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/chats/$(chatId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+    }
+
+    // -------------------------------------------------------------------------
+    // VALIDATION BLUEPRINTS
+    // -------------------------------------------------------------------------
+
+    function isValidUser(data, isCreate) {
+      let isShapeValid =
+        data.uid is string && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        data.username is string && data.username.size() <= 30 && data.username.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (isCreate ? data.createdAt == request.time : true) &&
+        data.updatedAt == request.time;
+        
+      let hasCorrectSize = isCreate ? (data.keys().hasAll(['uid', 'displayName', 'username', 'createdAt', 'updatedAt']) && data.keys().size() >= 5 && data.keys().size() <= 9) : true;
+      
+      let optionalFieldsValid =
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1024)) &&
+        (!('university' in data) || (data.university is string && data.university.size() <= 100)) &&
+        (!('course' in data) || (data.course is string && data.course.size() <= 100)) &&
+        (!('semester' in data) || (data.semester is string && data.semester.size() <= 20));
+
+      return isShapeValid && hasCorrectSize && optionalFieldsValid;
+    }
+
+    function isValidUserUpdate(data) {
+      return data.updatedAt == request.time;
+    }
+
+    function isValidPost(data, isCreate) {
+      let isShapeValid =
+        data.id is string && data.id.size() <= 128 &&
+        data.type in ['LOST', 'FOUND'] &&
+        data.authorId is string && data.authorId.size() <= 128 &&
+        data.title is string && data.title.size() <= 100 &&
+        data.category is string && data.category.size() <= 50 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.location is string && data.location.size() <= 100 &&
+        data.status in ['OPEN', 'RECOVERED'] &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+
+      let hasCorrectSize = isCreate ? (data.keys().hasAll(['id', 'type', 'authorId', 'title', 'category', 'description', 'location', 'status', 'createdAt', 'updatedAt']) && data.keys().size() >= 10 && data.keys().size() <= 14) : true;
+
+      let optionalFieldsValid =
+        (!('date' in data) || (data.date is string && data.date.size() <= 50)) &&
+        (!('time' in data) || (data.time is string && data.time.size() <= 50)) &&
+        (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 100000)) &&
+        (!('mediaType' in data) || (data.mediaType in ['image', 'video']));
+
+      return isShapeValid && hasCorrectSize && optionalFieldsValid;
+    }
+
+    function isValidComment(data, isCreate) {
+      let isShapeValid = 
+        data.id is string && data.id.size() <= 128 &&
+        data.authorId is string && data.authorId.size() <= 128 &&
+        data.text is string && data.text.size() > 0 && data.text.size() <= 500 &&
+        data.createdAt == request.time;
+
+      let hasCorrectSize = isCreate ? (data.keys().hasAll(['id', 'authorId', 'text', 'createdAt']) && data.keys().size() == 4) : true;
+      return isShapeValid && hasCorrectSize;
+    }
+
+    function isValidChat(data, isCreate) {
+      let isShapeValid =
+        data.id is string && data.id.size() <= 128 &&
+        data.participantIds is list && data.participantIds.size() == 2 &&
+        data.participantIds[0] is string && data.participantIds[1] is string &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+
+      let hasCorrectSize = isCreate ? (data.keys().hasAll(['id', 'participantIds', 'createdAt', 'updatedAt']) && data.keys().size() >= 4 && data.keys().size() <= 6) : true;
+      return isShapeValid && hasCorrectSize;
+    }
+
+    function isValidMessage(data, isCreate) {
+      let isShapeValid =
+        data.id is string && data.id.size() <= 128 &&
+        data.senderId is string && data.senderId.size() <= 128 &&
+        data.text is string && data.text.size() > 0 && data.text.size() <= 1000 &&
+        data.createdAt == request.time;
+
+      let hasCorrectSize = isCreate ? (data.keys().hasAll(['id', 'senderId', 'text', 'createdAt']) && data.keys().size() == 4) : true;
+      return isShapeValid && hasCorrectSize;
+    }
+
+    // -------------------------------------------------------------------------
+    // RULES
+    // -------------------------------------------------------------------------
+
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && incoming().uid == request.auth.uid && isValidUser(incoming(), true);
+      allow update: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && isValidUser(incoming(), false) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'university', 'course', 'semester', 'updatedAt']);
+    }
+
+    match /posts/{postId} {
+      allow read: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(postId) && incoming().authorId == request.auth.uid && isValidPost(incoming(), true);
+      allow update: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid && incoming().authorId == existing().authorId && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+        allow list: if isSignedIn();
+        allow create: if isSignedIn() && isValidId(commentId) && incoming().authorId == request.auth.uid && isValidComment(incoming(), true) && exists(/databases/$(database)/documents/posts/$(postId));
+        allow delete: if isSignedIn() && isValidId(commentId) && existing().authorId == request.auth.uid;
+      }
+    }
+
+    match /chats/{chatId} {
+      allow read: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participantIds;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+      allow create: if isSignedIn() && isValidId(chatId) && request.auth.uid in incoming().participantIds && isValidChat(incoming(), true);
+      allow update: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participantIds && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastMessageTime', 'updatedAt']);
+
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && isValidId(messageId) && isParticipant(chatId);
+        allow list: if isSignedIn() && isParticipant(chatId);
+        allow create: if isSignedIn() && isValidId(messageId) && isParticipant(chatId) && incoming().senderId == request.auth.uid && isValidMessage(incoming(), true);
+      }
+    }
+  }
+}

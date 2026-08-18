@@ -1,0 +1,6 @@
+{
+  "name": "LostHub IILM",
+  "description": "The official lost and found portal for students of IILM University. Report, track, and recover lost belongings with real-time updates and secure verification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
